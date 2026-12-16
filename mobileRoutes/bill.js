@@ -1,5 +1,5 @@
 const express = require('express');
-const { Bill, Customer, Supplier, User, Transaction, sequelize } = require('../models');
+const { Bill,BillItem, Item, Customer, Supplier, User, Transaction, sequelize } = require('../models');
 const { where } = require('sequelize');
 const { updateMirrorTransaction } = require('../controller/transactionController');
 const router = express.Router();
@@ -44,8 +44,9 @@ async function applyBalanceChanges({ type, amount, customerOrSupplier, user, rev
   }
 }
 
-// Add new Bill
 router.post('/', async (req, res) => {
+  const t = await sequelize.transaction();
+
   try {
     const {
       userId,
@@ -57,19 +58,125 @@ router.post('/', async (req, res) => {
       items,
       ExtraCharges,
       bill_file,
-      amount, payment_status,
+      payment_status,
       bill_id,
       description,
       transaction_id,
       bill_date
     } = req.body;
 
-    // Simple validation
-    if (!userId || !amount || !bill_date) {
-      return res.status(400).json({ error: 'Missing required fields' });
+    if (
+      !userId ||
+      !Array.isArray(items) ||
+      items.length === 0 ||
+      !bill_date
+    ) {
+      await t.rollback();
+
+      return res.status(400).json({
+        error: 'Missing required fields'
+      });
     }
 
-    // Optionally verify if customer/supplier exist and belong to user here...
+    // Validate and aggregate duplicate inventory items
+    const itemQuantities = new Map();
+
+    for (const line of items) {
+      const itemId = Number(line.item_id);
+      const quantity = Number(line.quantity);
+
+      if (
+        !Number.isInteger(itemId) ||
+        itemId <= 0 ||
+        !Number.isFinite(quantity) ||
+        quantity <= 0
+      ) {
+        await t.rollback();
+
+        return res.status(400).json({
+          error: 'Invalid item ID or quantity'
+        });
+      }
+
+      itemQuantities.set(
+        itemId,
+        (itemQuantities.get(itemId) || 0) + quantity
+      );
+    }
+
+    const itemIds = [...itemQuantities.keys()];
+
+    // Lock inventory records to prevent overselling
+    const inventoryItems = await Item.findAll({
+      where: {
+        id: itemIds,
+        business_owner_id: userId,
+        is_active: true
+      },
+      transaction: t,
+      lock: t.LOCK.UPDATE
+    });
+
+    if (inventoryItems.length !== itemIds.length) {
+      await t.rollback();
+
+      return res.status(400).json({
+        error: 'One or more inventory items were not found'
+      });
+    }
+
+    let subtotal = 0;
+    const billItemRecords = [];
+
+    for (const inventoryItem of inventoryItems) {
+      const requestedQuantity =
+        itemQuantities.get(inventoryItem.id);
+
+      const availableQuantity = Number(inventoryItem.quantity);
+
+      if (availableQuantity < requestedQuantity) {
+        await t.rollback();
+
+        return res.status(400).json({
+          error: `Insufficient stock for ${inventoryItem.itemName}`,
+          available: availableQuantity,
+          requested: requestedQuantity
+        });
+      }
+
+      const unitPrice = Number(inventoryItem.price);
+
+      const lineTotal = Number(
+        (unitPrice * requestedQuantity).toFixed(2)
+      );
+
+      subtotal += lineTotal;
+
+      billItemRecords.push({
+        item_id: inventoryItem.id,
+        business_owner_id: userId,
+        item_name: inventoryItem.itemName,
+        barcode: inventoryItem.barcode,
+        quantity: requestedQuantity,
+        unit: inventoryItem.unitValue,
+        unit_price: unitPrice,
+        gst_value: inventoryItem.gstValue,
+        cess: inventoryItem.cess,
+        total_amount: lineTotal
+      });
+
+      // Deduct stock
+      await inventoryItem.update(
+        {
+          quantity: availableQuantity - requestedQuantity
+        },
+        { transaction: t }
+      );
+    }
+
+    // Add your ExtraCharges calculation here if applicable.
+    // This example uses the item subtotal only.
+    const finalAmount = Number(subtotal.toFixed(2));
 
     const newBill = await Bill.create({
       business_owner_id: userId,
@@ -78,20 +185,52 @@ router.post('/', async (req, res) => {
       transaction_type,
       bill_type,
       transaction_for,
-      items, payment_status,
+      payment_status,
       bill_file,
-      amount,
+      amount: finalAmount,
       ExtraCharges,
       bill_id,
-      description, transaction_id,
+      description,
+      transaction_id,
       bill_date
+    }, { transaction: t });
+
+    // Create item history
+    await BillItem.bulkCreate(
+      billItemRecords.map(item => ({
+        ...item,
+        bill_id: newBill.id
+      })),
+      { transaction: t }
+    );
+
+    await t.commit();
+
+    const createdBill = await Bill.findByPk(newBill.id, {
+      include: [
+        {
+          model: BillItem,
+          as: 'billItems'
+        }
+      ]
     });
 
-    res.status(201).json({ message: 'Bill created', bill: newBill });
+    return res.status(201).json({
+      message: 'Bill created and inventory updated successfully',
+      bill: createdBill
+    });
 
   } catch (error) {
+    if (!t.finished) {
+      await t.rollback();
+    }
+
     console.error('Create bill error:', error);
-    res.status(500).json({ error: 'Internal server error' });
+
+    return res.status(500).json({
+      error: 'Internal server error',
+      message: error.message
+    });
   }
 });
 
@@ -125,7 +264,8 @@ router.get('/:id', async (req, res) => {
       include: [
         { model: Customer, as: 'customer', attributes: ['id', 'name', 'address', 'mobile'] },
         { model: Supplier, as: 'supplier', attributes: ['id', 'name', 'address', 'mobile'] },
-        { model: User, as: 'user', attributes: ['id', 'name', 'address', 'mobile'] }
+        { model: User, as: 'user', attributes: ['id', 'name', 'address', 'mobile'] },
+        { model: BillItem, as: 'billItems'}
       ]
     });
 

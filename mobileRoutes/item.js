@@ -1,7 +1,7 @@
 
 const express = require('express');
 const { Op } = require('sequelize');
-const { Item, sequelize } = require('../models');
+const { Item,BillItem, Bill, sequelize } = require('../models');
 
 const router = express.Router();
 
@@ -293,7 +293,6 @@ router.get('/:userId', async (req, res) => {
   }
 });
 
-
 // GET SINGLE ITEM
 router.get('/single/:id/:userId', async (req, res) => {
   try {
@@ -321,6 +320,54 @@ router.get('/single/:id/:userId', async (req, res) => {
   }
 });
 
+router.get('/history/:itemId/:userId', async (req, res) => {
+  try {
+    const { itemId, userId } = req.params;
+
+    const history = await BillItem.findAll({
+      where: {
+        item_id: itemId,
+        business_owner_id: userId
+      },
+      include: [
+        {
+          model: Bill,
+          as: 'bill',
+          attributes: [
+            'id',
+            'bill_id',
+            'bill_type',
+            'bill_date',
+            'payment_status',
+            'amount',
+            'customer_id',
+            'supplier_id'
+          ]
+        }
+      ],
+      order: [['createdAt', 'DESC']]
+    });
+
+    const totalQuantityUsed = history.reduce(
+      (total, record) => total + Number(record.quantity),
+      0
+    );
+
+    return res.json({
+      message: 'Item usage history fetched successfully',
+      totalRecords: history.length,
+      totalQuantityUsed,
+      history
+    });
+
+  } catch (error) {
+    console.error('Item history error:', error);
+
+    return res.status(500).json({
+      error: 'Internal server error'
+    });
+  }
+});
 
 // UPDATE ITEM DETAILS
 router.put('/:id', async (req, res) => {
