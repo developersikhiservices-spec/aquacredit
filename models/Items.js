@@ -18,13 +18,29 @@ const Item = sequelize.define('Item', {
     }
   },
 
+  sku: {
+    type: DataTypes.STRING,
+    allowNull: true
+  },
+
   itemName: {
     type: DataTypes.STRING,
     allowNull: false
   },
 
+  category: {
+    type: DataTypes.STRING,
+    allowNull: true
+  },
+
   quantity: {
     type: DataTypes.DECIMAL(15, 3),
+    allowNull: false,
+    defaultValue: 0
+  },
+
+  purchase_price: {
+    type: DataTypes.DECIMAL(15, 2),
     allowNull: false,
     defaultValue: 0
   },
@@ -38,6 +54,12 @@ const Item = sequelize.define('Item', {
   mrp: {
     type: DataTypes.DECIMAL(15, 2),
     allowNull: true
+  },
+
+  low_stock_threshold: {
+    type: DataTypes.DECIMAL(15, 3),
+    allowNull: false,
+    defaultValue: 5
   },
 
   barcode: {
@@ -81,6 +103,7 @@ const Item = sequelize.define('Item', {
   timestamps: true,
   indexes: [
     { fields: ['business_owner_id'] },
+    { fields: ['sku'] },
     { fields: ['barcode'] },
     { fields: ['itemName'] }
   ]

@@ -1,7 +1,6 @@
 
 const express = require('express');
 const { Op } = require('sequelize');
-
 const { Item, sequelize } = require('../models');
 
 const router = express.Router();
@@ -57,6 +56,216 @@ router.post('/', async (req, res) => {
   }
 });
 
+router.get('/dashboard', async (req, res) => {
+
+  try {
+    const {
+      userId,
+      search = '',
+      filter = 'all',
+      page = 1,
+      limit = 20
+    } = req.query;
+
+    if (!userId) {
+      return res.status(400).json({
+        success: false,
+        message: 'User ID is required'
+      });
+    }
+
+    const pageNumber = Math.max(1, parseInt(page, 10) || 1);
+    const limitNumber = Math.min(
+      100,
+      Math.max(1, parseInt(limit, 10) || 20)
+    );
+
+    const offset = (pageNumber - 1) * limitNumber;
+
+    // Base condition
+    const baseWhere = {
+      business_owner_id: userId,
+      is_active: true
+    };
+
+    // Fetch all inventory records for dashboard statistics
+    const allItems = await Item.findAll({
+      where: baseWhere,
+      attributes: [
+        'id',
+        'quantity',
+        'purchase_price',
+        'low_stock_threshold'
+      ],
+      raw: true
+    });
+
+    // Calculate dashboard statistics
+    let totalStockValue = 0;
+    let totalProducts = allItems.length;
+    let lowStockCount = 0;
+    let outOfStockCount = 0;
+
+    allItems.forEach(item => {
+      const quantity = Number(item.quantity || 0);
+      const purchasePrice = Number(item.purchase_price || 0);
+      const threshold = Number(item.low_stock_threshold || 5);
+
+      totalStockValue += quantity * purchasePrice;
+
+      if (quantity <= 0) {
+        outOfStockCount++;
+      } else if (quantity <= threshold) {
+        lowStockCount++;
+      }
+    });
+
+    // Search condition
+    const where = { ...baseWhere };
+
+    if (search.trim()) {
+      where[Op.or] = [
+        { itemName: { [Op.like]: `%${search.trim()}%` } },
+        { sku: { [Op.like]: `%${search.trim()}%` } },
+        { barcode: { [Op.like]: `%${search.trim()}%` } },
+        { category: { [Op.like]: `%${search.trim()}%` } }
+      ];
+    }
+
+    // Stock filters
+    if (filter === 'in_stock') {
+      where.quantity = {
+        [Op.gt]: 0
+      };
+
+      where[Op.and] = [
+        {
+          quantity: {
+            [Op.gt]: 0
+          }
+        },
+        {
+          quantity: {
+            [Op.gt]: Item.sequelize.col('low_stock_threshold')
+          }
+        }
+      ];
+    }
+
+    else if (filter === 'low_stock') {
+      where[Op.and] = [
+        {
+          quantity: {
+            [Op.gt]: 0
+          }
+        },
+        {
+          quantity: {
+            [Op.lte]: Item.sequelize.col('low_stock_threshold')
+          }
+        }
+      ];
+    }
+
+    else if (filter === 'out_of_stock') {
+      where.quantity = {
+        [Op.lte]: 0
+      };
+    }
+
+    else if (filter !== 'all') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid inventory filter'
+      });
+    }
+
+    // Fetch products
+    const { count, rows } = await Item.findAndCountAll({
+      where,
+      attributes: [
+        'id',
+        'sku',
+        'itemName',
+        'category',
+        'quantity',
+        'purchase_price',
+        'price',
+        'mrp',
+        'low_stock_threshold',
+        'barcode',
+        'unitValue',
+        'gstValue',
+        'cess',
+        'description'
+      ],
+      order: [['id', 'DESC']],
+      limit: limitNumber,
+      offset
+    });
+
+    // Add calculated stock status
+    const products = rows.map(item => {
+      const data = item.toJSON();
+
+      const quantity = Number(data.quantity || 0);
+      const threshold = Number(data.low_stock_threshold || 5);
+
+      let stockStatus = 'in_stock';
+
+      if (quantity <= 0) {
+        stockStatus = 'out_of_stock';
+      } else if (quantity <= threshold) {
+        stockStatus = 'low_stock';
+      }
+
+      return {
+        ...data,
+        quantity,
+        purchase_price: Number(data.purchase_price || 0),
+        selling_price: Number(data.price || 0),
+        stock_value:
+          quantity * Number(data.purchase_price || 0),
+        stock_status: stockStatus
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: 'Inventory dashboard fetched successfully',
+
+      dashboard: {
+        totalStockValue: Number(totalStockValue.toFixed(2)),
+        totalProducts,
+        lowStockCount,
+        outOfStockCount
+      },
+
+      filters: {
+        search,
+        filter
+      },
+
+      pagination: {
+        currentPage: pageNumber,
+        limit: limitNumber,
+        totalItems: count,
+        totalPages: Math.ceil(count / limitNumber)
+      },
+
+      products
+    });
+
+  } catch (error) {
+    console.error('Inventory dashboard error:', error);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to fetch inventory dashboard',
+      error: error.message
+    });
+  }
+});
 
 // GET ALL INVENTORY ITEMS
 router.get('/:userId', async (req, res) => {
