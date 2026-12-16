@@ -16,13 +16,10 @@ router.post('/', async (req, res) => {
       purchase_price,
       low_stock_threshold,
       price,
-      mrp,
-      barcode,
       description,
       cess,
       unitValue,
       gstValue,
-      rateType
     } = req.body;
 
     if (!userId || !itemName) {
@@ -36,16 +33,13 @@ router.post('/', async (req, res) => {
       itemName,
       quantity: quantity ?? 0,
       price: price ?? 0,
-      mrp,
       category,
       purchase_price,
       low_stock_threshold,
-      barcode,
       description,
       cess,
       unitValue,
       gstValue,
-      rateType
     });
 
     return res.status(201).json({
@@ -133,7 +127,6 @@ router.get('/dashboard', async (req, res) => {
       where[Op.or] = [
         { itemName: { [Op.like]: `%${search.trim()}%` } },
         { sku: { [Op.like]: `%${search.trim()}%` } },
-        { barcode: { [Op.like]: `%${search.trim()}%` } },
         { category: { [Op.like]: `%${search.trim()}%` } }
       ];
     }
@@ -197,9 +190,7 @@ router.get('/dashboard', async (req, res) => {
         'quantity',
         'purchase_price',
         'price',
-        'mrp',
         'low_stock_threshold',
-        'barcode',
         'unitValue',
         'gstValue',
         'cess',
