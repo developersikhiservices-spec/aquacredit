@@ -276,8 +276,7 @@ router.get('/:userId', async (req, res) => {
       where: {
         business_owner_id: userId,
         is_active: true
-      },
-      order: [['createdAt', 'DESC']]
+      }
     });
 
     return res.json({
@@ -344,8 +343,7 @@ router.get('/history/:itemId/:userId', async (req, res) => {
             'supplier_id'
           ]
         }
-      ],
-      order: [['createdAt', 'DESC']]
+      ]
     });
 
     const totalQuantityUsed = history.reduce(
