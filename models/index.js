@@ -12,11 +12,12 @@ const Subscription = require('./Subscription');
 const Plan = require('./Plan');
 const Otp = require('./OTP');
 const AdminRefreshToken = require('./AdminRefreshToken');
-const Bill = require('./Bill'); // ✅ Fixed casing
-const Item = require('./Items');
 const Payment = require('./payments');
 const SubscriptionMember = require('./SubscriptionMember');
 const ReferralTransaction = require('./ReferralTransaction');
+const Item = require('./Items');
+const BillItem = require('./BillItem');
+const Bill = require('./Bill');
 
 // Define associations
 User.hasMany(Customer, {
@@ -163,7 +164,7 @@ Plan.hasMany(Subscription, {
 Subscription.belongsTo(Plan, {
   foreignKey: 'plan_id',
   as: 'planDetails'
-}); 
+});
 
 Bill.belongsTo(Customer, { foreignKey: 'customer_id', as: 'customer' });
 Bill.belongsTo(Supplier, { foreignKey: 'supplier_id', as: 'supplier' });
@@ -178,6 +179,38 @@ Bill.belongsTo(Transaction, {
   as: 'transaction'
 });
 
+// Inventory associations
+Item.belongsTo(User, {
+  foreignKey: 'business_owner_id',
+  as: 'businessOwner'
+});
+
+User.hasMany(Item, {
+  foreignKey: 'business_owner_id',
+  as: 'inventoryItems'
+});
+
+// Bill item associations
+Bill.hasMany(BillItem, {
+  foreignKey: 'bill_id',
+  as: 'billItems',
+  onDelete: 'RESTRICT'
+});
+
+BillItem.belongsTo(Bill, {
+  foreignKey: 'bill_id',
+  as: 'bill'
+});
+
+BillItem.belongsTo(Item, {
+  foreignKey: 'item_id',
+  as: 'inventoryItem'
+});
+
+Item.hasMany(BillItem, {
+  foreignKey: 'item_id',
+  as: 'billHistory'
+});
 Transaction.hasOne(Bill, {
   foreignKey: 'transaction_id',
   as: 'bill'
@@ -196,7 +229,7 @@ User.belongsTo(User, {
 
 Subscription.hasMany(SubscriptionMember, {
   foreignKey: 'subscription_id',
-  as: 'members', 
+  as: 'members',
 });
 
 SubscriptionMember.belongsTo(Subscription, {
@@ -225,6 +258,8 @@ module.exports = {
   Supplier,
   Otp,
   Item,
+  BillItem,
+  Bill,
   Customer,
   Bill,
   Transaction,
