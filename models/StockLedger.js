@@ -24,7 +24,9 @@ const StockLedger = sequelize.define('StockLedger', {
 
   person_name: { type: DataTypes.STRING, allowNull: true, defaultValue: 'System' }, // Suresh / Kiran
   note: { type: DataTypes.TEXT, allowNull: true },
-  date: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW }
+  date: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
+  reference_type: { type: DataTypes.STRING, allowNull: true }, // 'transaction' | 'bill'
+  reference_id:   { type: DataTypes.INTEGER, allowNull: true }
 }, {
   tableName: 'stock_ledgers',
   timestamps: true,

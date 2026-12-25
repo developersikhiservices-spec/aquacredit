@@ -1,7 +1,7 @@
 const express = require('express');
 const Joi = require('joi');
 const moment = require('moment');
-const { Transaction, Customer, User, sequelize, Supplier, Bill } = require('../models');
+const { Transaction, Customer, User, sequelize, Supplier, Bill, BillItem, Item, StockLedger} = require('../models');
 const { Op, Sequelize } = require('sequelize');
 const { createMirrorTransaction, updateMirrorTransaction } = require('../controller/transactionController');
 
@@ -94,6 +94,69 @@ async function applyBalanceChanges({ type, amount, customerOrSupplier, user, rev
       customerOrSupplier.total_discount_got = Number(customerOrSupplier.total_discount_got) + (amt * factor);
     }
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Helper: reduce stock for all items in a bill                       */
+/* ------------------------------------------------------------------ */
+async function reduceStockForBill(billId, businessOwnerId, userId, t) {
+  // Fetch bill items
+  const billItems = await BillItem.findAll({
+    where: { bill_id: billId, business_owner_id: businessOwnerId },
+    transaction: t
+  });
+
+  if (!billItems.length) return [];
+
+  const ledgerRows = [];
+
+  for (const line of billItems) {
+    if (!line.item_id) continue;
+
+    const qty = Number(line.quantity || 0);
+    if (qty <= 0) continue;
+
+    // Lock the item row
+    const item = await Item.findOne({
+      where: { id: line.item_id, business_owner_id: businessOwnerId },
+      transaction: t,
+      lock: t.LOCK.UPDATE
+    });
+
+    if (!item) {
+      throw new Error(`Item ${line.item_id} not found for stock reduction`);
+    }
+
+    const currentStock = Number(item.quantity || 0);
+    const newStock = currentStock - qty;
+
+    // Optional: prevent negative stock. Remove this check if you allow overselling.
+    if (newStock < 0) {
+      throw new Error(
+        `Insufficient stock for ${item.itemName}. Available ${currentStock}, required ${qty}`
+      );
+    }
+
+    await item.update({ quantity: newStock }, { transaction: t });
+
+    ledgerRows.push({
+      item_id: item.id,
+      business_owner_id: businessOwnerId,
+      action: 'SALE_APPROVED',
+      quantity_change: -qty,
+      balance_after: newStock,
+      person_name: userId || 'System',
+      note: `Bill #${billId} approved`,
+      reference_type: 'bill',
+      reference_id: billId
+    });
+  }
+
+  if (ledgerRows.length) {
+    await StockLedger.bulkCreate(ledgerRows, { transaction: t });
+  }
+
+  return ledgerRows;
 }
 
 // Record new transaction
@@ -821,6 +884,167 @@ router.put('/:groupId/transaction_group_id', async (req, res) => {
     return res.status(500).json({
       message: 'Internal server error',
       error: error.message,
+    });
+  }
+});
+
+
+/* ------------------------------------------------------------------ */
+/* PUT /transactions/:groupId/approve                                 */
+/* Approves all transactions in a transaction_group_id and reduces    */
+/* stock for linked bills (customer sale = you_gave)                  */
+/* ------------------------------------------------------------------ */
+router.put('/:groupId/approve', async (req, res) => {
+  const t = await sequelize.transaction();
+
+  try {
+    const { groupId } = req.params;
+    const { userId } = req.body; // approving user id (optional)
+
+    if (!groupId) {
+      await t.rollback();
+      return res.status(400).json({ message: 'groupId is required' });
+    }
+
+    // Lock all transactions in the group
+    const transactions = await Transaction.findAll({
+      where: { transaction_group_id: groupId },
+      transaction: t,
+      lock: t.LOCK.UPDATE
+    });
+
+    if (!transactions.length) {
+      await t.rollback();
+      return res.status(404).json({ message: 'Transaction group not found' });
+    }
+
+    // Prevent double approval
+    const alreadyApproved = transactions.every(tx => tx.is_Approved === true);
+    if (alreadyApproved) {
+      await t.rollback();
+      return res.status(400).json({
+        message: 'Transaction group already approved'
+      });
+    }
+
+    const ledgerEntries = [];
+
+    for (const tx of transactions) {
+      if (tx.is_Approved) continue;
+
+      // Mark as approved
+      await tx.update({ is_Approved: true }, { transaction: t });
+
+      // Stock reduction rules:
+      //  - Only for customer sales (you_gave => goods went out)
+      //  - Only if linked to a bill
+      const isCustomerSale =
+        tx.transaction_for === 'customer' &&
+        tx.transaction_type === 'you_gave';
+
+      if (isCustomerSale && tx.bill_id) {
+        const rows = await reduceStockForBill(
+          tx.bill_id,
+          tx.business_owner_id,
+          userId,
+          t
+        );
+        ledgerEntries.push(...rows);
+      }
+
+      // (Optional) Purchase from supplier => you_got => stock should INCREASE
+      // Uncomment if you want purchases to auto-increment stock.
+      //
+      // const isSupplierPurchase =
+      //   tx.transaction_for === 'supplier' &&
+      //   tx.transaction_type === 'you_got';
+      // if (isSupplierPurchase && tx.bill_id) {
+      //   await increaseStockForBill(tx.bill_id, tx.business_owner_id, userId, t);
+      // }
+    }
+
+    await t.commit();
+
+    // Fetch updated transactions for response
+    const updatedTransactions = await Transaction.findAll({
+      where: { transaction_group_id: groupId }
+    });
+
+    return res.status(200).json({
+      message: 'Transaction group approved successfully',
+      data: updatedTransactions,
+      stockLedger: ledgerEntries
+    });
+
+  } catch (error) {
+    if (!t.finished) await t.rollback();
+    console.error('Approve transaction error:', error);
+
+    return res.status(500).json({
+      message: 'Internal server error',
+      error: error.message
+    });
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* PUT /transactions/:transactionId/approve-single                    */
+/* Approves a single transaction (no group)                           */
+/* ------------------------------------------------------------------ */
+router.put('/:transactionId/approve-single', async (req, res) => {
+  const t = await sequelize.transaction();
+
+  try {
+    const { transactionId } = req.params;
+    const { userId } = req.body;
+
+    const tx = await Transaction.findByPk(transactionId, {
+      transaction: t,
+      lock: t.LOCK.UPDATE
+    });
+
+    if (!tx) {
+      await t.rollback();
+      return res.status(404).json({ message: 'Transaction not found' });
+    }
+
+    if (tx.is_Approved) {
+      await t.rollback();
+      return res.status(400).json({ message: 'Transaction already approved' });
+    }
+
+    await tx.update({ is_Approved: true }, { transaction: t });
+
+    let ledgerEntries = [];
+
+    const isCustomerSale =
+      tx.transaction_for === 'customer' &&
+      tx.transaction_type === 'you_gave';
+
+    if (isCustomerSale && tx.bill_id) {
+      ledgerEntries = await reduceStockForBill(
+        tx.bill_id,
+        tx.business_owner_id,
+        userId,
+        t
+      );
+    }
+
+    await t.commit();
+
+    return res.status(200).json({
+      message: 'Transaction approved successfully',
+      data: tx,
+      stockLedger: ledgerEntries
+    });
+
+  } catch (error) {
+    if (!t.finished) await t.rollback();
+    console.error('Approve single transaction error:', error);
+
+    return res.status(500).json({
+      message: 'Internal server error',
+      error: error.message
     });
   }
 });
