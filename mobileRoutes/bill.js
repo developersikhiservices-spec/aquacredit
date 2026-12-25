@@ -166,12 +166,12 @@ router.post('/', async (req, res) => {
       });
 
       // Deduct stock
-      await inventoryItem.update(
-        {
-          quantity: availableQuantity - requestedQuantity
-        },
-        { transaction: t }
-      );
+      // await inventoryItem.update(
+      //   {
+      //     quantity: availableQuantity - requestedQuantity
+      //   },
+      //   { transaction: t }
+      // );
     }
 
     // Add your ExtraCharges calculation here if applicable.
