@@ -778,7 +778,7 @@ router.put('/:id', async (req, res) => {
 router.put('/:groupId/transaction_group_id', async (req, res) => {
   const t = await sequelize.transaction();
 
-  try {
+  try { 
     const { groupId } = req.params;
 
     if (!groupId) {
