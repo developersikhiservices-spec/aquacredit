@@ -27,7 +27,7 @@ const Item = sequelize.define('Item', {
     type: DataTypes.STRING,
     allowNull: false
   },
-
+  packagingSize: { type: DataTypes.STRING, allowNull: true },    // Packaging size
   category: {
     type: DataTypes.STRING,
     allowNull: true
@@ -38,7 +38,11 @@ const Item = sequelize.define('Item', {
     allowNull: false,
     defaultValue: 0
   },
-
+  low_stock_threshold: {
+    type: DataTypes.DECIMAL(15, 3),
+    allowNull: false,
+    defaultValue: 5
+  },
   purchase_price: {
     type: DataTypes.DECIMAL(15, 2),
     allowNull: false,
@@ -50,17 +54,7 @@ const Item = sequelize.define('Item', {
     allowNull: false,
     defaultValue: 0
   },
-
-  low_stock_threshold: {
-    type: DataTypes.DECIMAL(15, 3),
-    allowNull: false,
-    defaultValue: 5
-  },
-
-  description: {
-    type: DataTypes.TEXT,
-    allowNull: true
-  },
+  mrp: { type: DataTypes.DECIMAL(15, 2), allowNull: true },                       // MRP
 
   cess: {
     type: DataTypes.DECIMAL(8, 2),
@@ -76,7 +70,17 @@ const Item = sequelize.define('Item', {
     type: DataTypes.DECIMAL(8, 2),
     allowNull: true
   },
-
+  description: {
+    type: DataTypes.TEXT,
+    allowNull: true
+  },
+  // Priority number 1-1000 for sorting (wireframe: "use for sorting")
+  priorityNum: {
+    type: DataTypes.INTEGER,
+    allowNull: false,
+    defaultValue: 500,
+    validate: { min: 1, max: 1000 }
+  },
 
   is_active: {
     type: DataTypes.BOOLEAN,
@@ -90,7 +94,8 @@ const Item = sequelize.define('Item', {
   indexes: [
     { fields: ['business_owner_id'] },
     { fields: ['sku'] },
-    { fields: ['itemName'] }
+    { fields: ['itemName'] },
+    { fields: ['priorityNum'] }
   ]
 });
 

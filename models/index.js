@@ -16,6 +16,7 @@ const Payment = require('./payments');
 const SubscriptionMember = require('./SubscriptionMember');
 const ReferralTransaction = require('./ReferralTransaction');
 const Item = require('./Items');
+const StockLedger = require('./StockLedger');
 const BillItem = require('./BillItem');
 const Bill = require('./Bill');
 
@@ -211,6 +212,9 @@ Item.hasMany(BillItem, {
   foreignKey: 'item_id',
   as: 'billHistory'
 });
+Item.hasMany(StockLedger, { foreignKey: 'item_id', as: 'ledger' });
+StockLedger.belongsTo(Item, { foreignKey: 'item_id', as: 'item' });
+
 Transaction.hasOne(Bill, {
   foreignKey: 'transaction_id',
   as: 'bill'
@@ -258,6 +262,7 @@ module.exports = {
   Supplier,
   Otp,
   Item,
+  StockLedger,
   BillItem,
   Bill,
   Customer,
